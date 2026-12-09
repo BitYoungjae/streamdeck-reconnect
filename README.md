@@ -8,8 +8,10 @@ Unofficial; not affiliated with Elgato or Corsair.
 ## The problem
 
 After the Mac wakes, the Stream Deck app starts, or a Thunderbolt dock is
-reconnected, the deck stays dark and the app shows no device. Unplugging and
-replugging the deck fixes it. The app's log
+reconnected, the deck freezes. The keys and screens keep showing what was on
+them before, and pressing keys or turning dials does nothing. The Stream Deck
+app is no longer connected to the deck. Unplugging and replugging the deck
+fixes it. The app's log
 (`~/Library/Logs/ElgatoStreamDeck/StreamDeck.log`) shows:
 
 ```
