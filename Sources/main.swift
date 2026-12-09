@@ -36,14 +36,25 @@ func log(_ message: String) {
 
 // MARK: - State read from the system
 
-struct Deck {
+func property(_ entry: io_registry_entry_t, _ key: String) -> Any? {
+    IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+}
+
+/// One Stream Deck on USB. It owns its registry reference.
+final class Deck {
     let service: io_service_t
     let entryID: UInt64
     let serial: String
-}
 
-func property(_ entry: io_registry_entry_t, _ key: String) -> Any? {
-    IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    init(owning service: io_service_t) {
+        self.service = service
+        var id: UInt64 = 0
+        IORegistryEntryGetRegistryEntryID(service, &id)
+        entryID = id
+        serial = property(service, "USB Serial Number") as? String ?? "?"
+    }
+
+    deinit { IOObjectRelease(service) }
 }
 
 /// Stream Decks on USB. Other Elgato devices (cameras, microphones) are left alone.
@@ -56,18 +67,13 @@ func decks() -> [Deck] {
     while case let service = IOIteratorNext(iter), service != 0 {
         let name = property(service, "USB Product Name") as? String ?? ""
         if property(service, "idVendor") as? Int == elgatoVendor, name.contains("Stream Deck") {
-            var id: UInt64 = 0
-            IORegistryEntryGetRegistryEntryID(service, &id)
-            found.append(Deck(service: service, entryID: id,
-                              serial: property(service, "USB Serial Number") as? String ?? "?"))
+            found.append(Deck(owning: service))
         } else {
             IOObjectRelease(service)
         }
     }
     return found
 }
-
-func release(_ list: [Deck]) { list.forEach { IOObjectRelease($0.service) } }
 
 /// The app holds a deck when it has an HID user client open under it.
 func appHolds(_ deck: Deck) -> Bool {
@@ -102,15 +108,15 @@ func appRunning() -> Bool {
     return false
 }
 
-/// The app lets go of the deck on purpose while the screen is locked, the
-/// display sleeps or another user is on the console; it is only expected to
-/// hold it when someone is at this session.
-func personAtSession() -> (Bool, String) {
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return (false, "no session") }
-    if session[kCGSessionOnConsoleKey as String] as? Bool != true { return (false, "session not on console") }
-    if session["CGSSessionScreenIsLocked"] as? Bool == true { return (false, "screen locked") }
-    if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return (false, "display asleep") }
-    return (true, "")
+/// Why nobody is at this session, or nil when someone is. The app lets go of
+/// the deck on purpose while the screen is locked, the display sleeps or
+/// another user is on the console; it is only expected to hold it otherwise.
+func absenceReason() -> String? {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return "no session" }
+    if session[kCGSessionOnConsoleKey as String] as? Bool != true { return "session not on console" }
+    if session["CGSSessionScreenIsLocked"] as? Bool == true { return "screen locked" }
+    if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return "display asleep" }
+    return nil
 }
 
 // MARK: - Recovery
@@ -154,25 +160,17 @@ var checkPending = false
 
 /// Unheld decks, when the app runs and someone is at the session.
 func unheldDecks() -> [Deck] {
-    guard appRunning(), personAtSession().0 else { return [] }
-    var unheld: [Deck] = []
-    for deck in decks() {
-        if appHolds(deck) { IOObjectRelease(deck.service) } else { unheld.append(deck) }
-    }
-    return unheld
+    guard appRunning(), absenceReason() == nil else { return [] }
+    return decks().filter { !appHolds($0) }
 }
 
 func check() {
     checkPending = false
-    let suspects = unheldDecks()
+    let suspects = Set(unheldDecks().map(\.entryID))
     guard !suspects.isEmpty else { return }
-    let ids = Set(suspects.map(\.entryID))
-    release(suspects)
     // Confirm later: the app may still be inside its attach wait.
     queue.asyncAfter(deadline: .now() + confirmDelay) {
-        let still = unheldDecks()
-        for deck in still where ids.contains(deck.entryID) { recover(deck) }
-        release(still)
+        for deck in unheldDecks() where suspects.contains(deck.entryID) { recover(deck) }
     }
 }
 
@@ -209,13 +207,10 @@ func watchLog() {
 
 // MARK: - Entry
 
-func printStatus() {
-    let all = decks()
-    if all.isEmpty { print("no Stream Deck on USB") }
-    for deck in all { print("deck \(deck.serial): \(appHolds(deck) ? "held by the app" : "not held by the app")") }
-    let (present, why) = personAtSession()
-    print("app running: \(appRunning() ? "yes" : "no"); person at session: \(present ? "yes" : "no (\(why))")")
-    release(all)
+/// The two things, besides the deck, that decide whether a reset may run.
+func conditions() -> String {
+    "app running: \(appRunning() ? "yes" : "no"); "
+        + "person at session: \(absenceReason().map { "no (\($0))" } ?? "yes")"
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -223,20 +218,20 @@ switch CommandLine.arguments.dropFirst().first {
 case nil, "run":
     queue.async {
         let all = decks()
-        let (present, why) = personAtSession()
-        log("started; decks held by the app: \(all.filter(appHolds).count)/\(all.count); "
-            + "app running: \(appRunning()); person at session: \(present ? "yes" : why)")
-        release(all)
+        log("started; decks held by the app: \(all.filter(appHolds).count)/\(all.count); \(conditions())")
         watchLog()
         scheduleCheck()
     }
     dispatchMain()
 case "status":
-    printStatus()
+    let all = decks()
+    if all.isEmpty { print("no Stream Deck on USB") }
+    for deck in all { print("deck \(deck.serial): \(appHolds(deck) ? "held by the app" : "not held by the app")") }
+    print(conditions())
 case "reset":
     let all = decks()
-    for deck in all { print("deck \(deck.serial): \(reenumerate(deck) ? "re-enumerated" : "failed")") }
     if all.isEmpty { print("no Stream Deck on USB") }
+    for deck in all { print("deck \(deck.serial): \(reenumerate(deck) ? "re-enumerated" : "failed")") }
 default:
     print("usage: streamdeck-reconnect [run|status|reset]")
     exit(2)
