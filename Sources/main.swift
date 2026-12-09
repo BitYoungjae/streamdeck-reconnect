@@ -1,4 +1,4 @@
-// streamdeck-keeper: brings a Stream Deck back when the Elgato app loses it.
+// streamdeck-reconnect: brings a Stream Deck back when the Elgato app loses it.
 //
 // The Elgato app opens the deck once when it starts, resumes after sleep or
 // unlock, or sees the deck attach. If that one open fails it drops the deck and
@@ -143,7 +143,7 @@ func recover(_ deck: Deck) {
 
 // MARK: - Checks
 
-let queue = DispatchQueue(label: "streamdeck-keeper")
+let queue = DispatchQueue(label: "streamdeck-reconnect")
 var checkPending = false
 
 /// Unheld decks, when the app runs and someone is at the session.
@@ -235,6 +235,6 @@ case "reset":
     for deck in all { print("deck \(deck.serial): \(reenumerate(deck) ? "re-enumerated" : "failed")") }
     if all.isEmpty { print("no Stream Deck on USB") }
 default:
-    print("usage: streamdeck-keeper [run|status|reset]")
+    print("usage: streamdeck-reconnect [run|status|reset]")
     exit(2)
 }

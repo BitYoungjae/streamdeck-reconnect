@@ -1,43 +1,108 @@
-# streamdeck-keeper
+# streamdeck-reconnect
 
-맥이 잠자기에서 깨거나 독(TS4)에 다시 연결된 뒤 Stream Deck이 먹통이 되면, 자동으로 다시 살려요.
+A small macOS login agent that brings an Elgato Stream Deck back when the
+Stream Deck app loses it after sleep, wake or reconnecting a dock.
 
-## 왜 끊기나요
+Unofficial; not affiliated with Elgato or Corsair.
 
-- Elgato 앱은 깨어날 때, 앱이 켜질 때, 기기가 새로 꽂힐 때 기기를 한 번 열어요.
-- 이때 기기가 답하지 않으면(`Read FW version: FAILED`) 앱은 기기를 버리고 다시 시도하지 않아요.
-- 기기는 계속 꽂혀 있으니 "새로 꽂힘" 신호가 오지 않아요. 그래서 손으로 뽑았다 꽂을 때까지 끊긴 채로 남아요.
+## The problem
 
-## 무엇을 하나요
+After the Mac wakes, the Stream Deck app starts, or a Thunderbolt dock is
+reconnected, the deck stays dark and the app shows no device. Unplugging and
+replugging the deck fixes it. The app's log
+(`~/Library/Logs/ElgatoStreamDeck/StreamDeck.log`) shows:
 
-1. 평소에는 잠들어 있어요. Elgato 앱이 자기 로그를 쓸 때만 깨어나요.
-2. 앱이 켜져 있고 화면이 잠기지 않았는데 앱이 Stream Deck을 잡고 있지 않으면, 8초 더 기다려 봐요.
-3. 그래도 그대로면 Stream Deck 하나만 USB에서 다시 연결한 것처럼 만들어요. 앱은 이걸 새로 꽂힌 것으로 보고 약 5초 뒤 다시 잡아요.
+```
+DeviceHIDNotifier  ADDED  unit @(1)[4057/132/...] waiting is over, reason to report now: failure
+DeviceComm         err    [...]: Preheat  Read FW version: FAILED
+ESDAppController          Problem with connecting HID device @(1)[4057/132/...]: -1
+DeviceManager      CORE   device purged @(1)[4057/132/...]
+```
 
-- 다른 USB 장치와 다른 Elgato 장치(카메라, 마이크)는 건드리지 않아요.
-- 화면이 잠겼거나 디스플레이가 꺼졌을 때, 앱이 꺼져 있을 때는 아무것도 하지 않아요. 앱이 일부러 기기를 놓는 때라서요.
-- 10분에 최대 3번만 다시 연결해요. 다른 이유로 앱이 기기를 못 여는 경우, 계속 반복하지 않게 하려는 거예요.
+The app opens the deck once. If that first request fails, it drops the deck
+and does not try again. The deck is still attached, so no new attach event
+arrives, and the app waits until someone replugs the deck. When a deck is newly
+attached, the app waits about five seconds before opening it, and that open has
+always worked.
 
-## 설치와 제거
+## What this does
 
-```bash
+It gives the app the fresh attach it needs:
+
+1. It sleeps until the Stream Deck app writes to its log. The app logs every
+   resume, attach and failure, so the agent wakes exactly when something
+   happens. There is no polling.
+2. It then reads the IOKit registry and checks four things: a Stream Deck is
+   on USB, the app is running, the screen is unlocked with the display awake,
+   and the app holds an HID connection to the deck.
+3. If the app does not hold a deck it should hold, the agent waits 8 seconds,
+   in case the app is still in its own attach wait. If the same deck is still
+   not held, the agent re-enumerates that one USB device. This works like
+   replugging it, without cutting power. The app sees a new attach and opens
+   the deck about five seconds later.
+
+It never touches other USB devices or other Elgato devices, such as cameras
+and microphones. It does nothing while the screen is locked or the display is
+asleep, because the app releases the deck on purpose then. It resets at most
+3 times in 10 minutes, so a deck the app cannot open for another reason is
+not reset over and over.
+
+Typical recovery time is about 15 seconds after the failure. When idle, it
+uses no CPU, has no wakeups and has about 3.5 MB memory footprint. It needs no
+root and no special permissions.
+
+## Install
+
+You need macOS and the Xcode Command Line Tools (`xcode-select --install`).
+
+```sh
+git clone https://github.com/BitYoungjae/streamdeck-reconnect.git
+cd streamdeck-reconnect
 ./install.sh
 ```
 
-```bash
+`install.sh` builds the binary into
+`~/Library/Application Support/streamdeck-reconnect/` and loads a LaunchAgent
+(`local.streamdeck-reconnect`) that starts at login and restarts if it exits.
+Run it again to update.
+
+To remove it:
+
+```sh
 ./uninstall.sh
 ```
 
-`install.sh`는 빌드해서 로그인할 때 자동으로 켜지게 해요. 다시 실행하면 업데이트돼요.
+## Use
 
-## 확인
+The agent writes one line when it starts and one line for each reset:
 
-```bash
-tail ~/Library/Logs/streamdeck-keeper.log
+```sh
+tail ~/Library/Logs/streamdeck-reconnect.log
 ```
 
-```bash
-"$HOME/Library/Application Support/streamdeck-keeper/streamdeck-keeper" status
+```
+2026-12-09T19:22:25+09:00 deck XXXXXXXXXXXX not held by the app; re-enumerated it
 ```
 
-`reset`을 붙이면 지금 바로 Stream Deck을 다시 연결해요.
+The binary also has two manual commands:
+
+```sh
+"$HOME/Library/Application Support/streamdeck-reconnect/streamdeck-reconnect" status
+"$HOME/Library/Application Support/streamdeck-reconnect/streamdeck-reconnect" reset
+```
+
+- `status` shows whether the app holds each deck.
+- `reset` re-enumerates every Stream Deck now.
+
+## Tested with
+
+- Stream Deck + (firmware 2.0.3.9) behind a CalDigit TS4 dock
+- Stream Deck app 7.6.1
+- macOS 27.2 on Apple silicon
+
+Other Stream Deck models should work: the agent matches any USB device from
+Elgato (vendor `0x0fd9`) whose product name contains "Stream Deck".
+
+## License
+
+MIT

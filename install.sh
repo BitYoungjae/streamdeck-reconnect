@@ -1,15 +1,15 @@
 #!/bin/sh
-# Build streamdeck-keeper and run it as a login agent. Run again to update.
+# Build streamdeck-reconnect and run it as a login agent. Run again to update.
 set -eu
 cd "$(dirname "$0")"
 
-label=local.streamdeck-keeper
-dest="$HOME/Library/Application Support/streamdeck-keeper"
+label=local.streamdeck-reconnect
+dest="$HOME/Library/Application Support/streamdeck-reconnect"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-logfile="$HOME/Library/Logs/streamdeck-keeper.log"
+logfile="$HOME/Library/Logs/streamdeck-reconnect.log"
 
 mkdir -p "$dest" "$HOME/Library/LaunchAgents"
-swiftc -O -swift-version 5 Sources/main.swift -o "$dest/streamdeck-keeper"
+swiftc -O -swift-version 5 Sources/main.swift -o "$dest/streamdeck-reconnect"
 
 cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -18,7 +18,7 @@ cat > "$plist" <<EOF
 <dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>$dest/streamdeck-keeper</string><string>run</string></array>
+  <array><string>$dest/streamdeck-reconnect</string><string>run</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Background</string>
