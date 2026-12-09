@@ -21,11 +21,11 @@ ESDAppController          Problem with connecting HID device @(1)[4057/132/...]:
 DeviceManager      CORE   device purged @(1)[4057/132/...]
 ```
 
-The app opens the deck once. If that first request fails, it drops the deck
-and does not try again. The deck is still attached, so no new attach event
-arrives, and the app waits until someone replugs the deck. When a deck is newly
-attached, the app waits about five seconds before opening it, and that open has
-always worked.
+On each of those events the app opens the deck once. If that first request
+fails, it drops the deck and does not try again. The deck is still attached,
+so no new attach event arrives, and the app waits until someone replugs the
+deck. When a deck is newly attached, the app waits about five seconds before
+opening it, and that open worked every time we saw it.
 
 ## What this does
 
@@ -103,7 +103,10 @@ The binary also has two manual commands:
 - macOS 27.2 on Apple silicon
 
 Other Stream Deck models should work: the agent matches any USB device from
-Elgato (vendor `0x0fd9`) whose product name contains "Stream Deck".
+Elgato (vendor `0x0fd9`) whose product name contains "Stream Deck". It relies
+on the app writing its log to `~/Library/Logs/ElgatoStreamDeck/StreamDeck.log`
+and on the app's process being named `Stream Deck`; if a future app version
+changes either, the agent stays idle rather than misbehaving.
 
 ## License
 

@@ -116,10 +116,11 @@ func personAtSession() -> (Bool, String) {
 // MARK: - Recovery
 
 var resetTimes: [Date] = []
+var limitReported = false
 
 func reenumerate(_ deck: Deck) -> Bool {
     do {
-        // The device object takes over the service reference and releases it.
+        // The device object releases the service reference it is given; give it its own.
         IOObjectRetain(deck.service)
         let device = try IOUSBHostDevice(__ioService: deck.service, options: [], queue: nil, interestHandler: nil)
         defer { device.destroy() }
@@ -134,9 +135,14 @@ func reenumerate(_ deck: Deck) -> Bool {
 func recover(_ deck: Deck) {
     resetTimes.removeAll { Date().timeIntervalSince($0) > resetWindow }
     guard resetTimes.count < resetLimit else {
-        log("deck \(deck.serial) still not held, but \(resetLimit) resets already ran in \(Int(resetWindow / 60)) min; waiting")
+        // Said once per window: the app may log often while the deck stays unheld.
+        if !limitReported {
+            log("deck \(deck.serial) still not held, but \(resetLimit) resets already ran in \(Int(resetWindow / 60)) min; waiting")
+            limitReported = true
+        }
         return
     }
+    limitReported = false
     resetTimes.append(Date())
     if reenumerate(deck) { log("deck \(deck.serial) not held by the app; re-enumerated it") }
 }
@@ -147,27 +153,24 @@ let queue = DispatchQueue(label: "streamdeck-reconnect")
 var checkPending = false
 
 /// Unheld decks, when the app runs and someone is at the session.
-func unheldDecks(_ reason: inout String) -> [Deck] {
-    guard appRunning() else { reason = "app not running"; return [] }
-    let (present, why) = personAtSession()
-    guard present else { reason = why; return [] }
-    let all = decks()
-    let unheld = all.filter { !appHolds($0) }
-    release(all.filter { appHolds($0) })
+func unheldDecks() -> [Deck] {
+    guard appRunning(), personAtSession().0 else { return [] }
+    var unheld: [Deck] = []
+    for deck in decks() {
+        if appHolds(deck) { IOObjectRelease(deck.service) } else { unheld.append(deck) }
+    }
     return unheld
 }
 
 func check() {
     checkPending = false
-    var reason = ""
-    let suspects = unheldDecks(&reason)
+    let suspects = unheldDecks()
     guard !suspects.isEmpty else { return }
     let ids = Set(suspects.map(\.entryID))
     release(suspects)
     // Confirm later: the app may still be inside its attach wait.
     queue.asyncAfter(deadline: .now() + confirmDelay) {
-        var reason = ""
-        let still = unheldDecks(&reason)
+        let still = unheldDecks()
         for deck in still where ids.contains(deck.entryID) { recover(deck) }
         release(still)
     }

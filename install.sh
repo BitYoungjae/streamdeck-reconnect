@@ -29,6 +29,6 @@ cat > "$plist" <<EOF
 </plist>
 EOF
 
-launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null && sleep 1 || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 echo "installed; log: $logfile"
